@@ -19,13 +19,15 @@
                     <p>Unit price: Rs {{ currency(item.price) }}</p>
                 </div>
                 <form class="cart-quantity" method="POST" action="{{ url_for('update_cart', product_id=item.product_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <label>Qty</label>
                     <input type="number" name="quantity" min="1" max="{{ item.stock }}" value="{{ item.quantity }}">
                     <button class="btn btn-outline-light btn-sm" type="submit">Update</button>
                 </form>
                 <div class="cart-total">
                     <strong>Rs {{ currency(item.subtotal) }}</strong>
-                    <a class="text-link danger-link" href="{{ url_for('remove_cart', product_id=item.product_id) }}">Remove</a>
+                    <form class="d-inline" method="POST" action="{{ url_for('remove_cart', product_id=item.product_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-link text-danger p-0 text-link danger-link" type="submit">Remove</button></form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 </div>
             </article>
             {% else %}

@@ -22,6 +22,7 @@
             {% endfor %}
         </div>
         <form class="glass-card checkout-card reveal" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <span class="eyebrow">Secure Checkout</span>
             <h3>Place order</h3>
             <p class="mb-4">Orders are created under <strong>{{ session.get('user_email') }}</strong>.</p>

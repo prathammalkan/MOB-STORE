@@ -7,6 +7,7 @@
         <h1>Sign in as admin</h1>
         <p>Manage inventory, orders, revenue, and service requests from one dashboard.</p>
         <form method="POST" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="text" name="username" placeholder="Admin username" required>
             <input type="password" name="password" placeholder="Password" required>
             <button class="btn btn-dark" type="submit">Enter dashboard</button>

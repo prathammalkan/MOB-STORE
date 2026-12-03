@@ -1,13 +1,20 @@
 import datetime
+import hmac
+import logging
 import os
-import random
+import re
+import secrets
 from functools import wraps
+from urllib.parse import urlparse
 
 import psycopg2
 from psycopg2 import extras
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("mobstore")
 
 try:
     import cloudinary
@@ -17,23 +24,42 @@ except ImportError:  # Optional in local development until dependencies are inst
 
 
 app = Flask(__name__)
-_secret_key = os.environ.get("SECRET_KEY", "fallback-secret-for-development")
-app.secret_key = _secret_key
-
-@app.errorhandler(Exception)
-def handle_exception(e):
-    from werkzeug.exceptions import HTTPException
-    if isinstance(e, HTTPException):
-        return e
-    import traceback
-    tb = traceback.format_exc()
-    return f"<h1>Internal Server Error</h1><p>An unexpected error occurred:</p><pre>{tb}</pre>", 500
+_is_prod = os.environ.get("FLASK_ENV") == "production" or os.environ.get("VERCEL_ENV") == "production"
+_secret_key = os.environ.get("SECRET_KEY", "").strip()
+if _is_prod and len(_secret_key) < 32:
+    raise RuntimeError("SECRET_KEY (>= 32 chars) must be set in production.")
+app.secret_key = _secret_key or secrets.token_hex(32)
 
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = os.environ.get("FLASK_ENV") == "production"
+app.config["SESSION_COOKIE_SECURE"] = _is_prod
+
+ALLOWED_ORDER_STATUSES = {"Completed", "Processing", "Shipped", "Cancelled"}
+ALLOWED_SERVICE_STATUSES = {"Pending", "In Review", "Resolved", "Closed"}
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def get_csrf_token():
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = get_csrf_token
+
+
+def is_safe_http_url(url_val: str) -> bool:
+    if not url_val:
+        return True
+    try:
+        parsed = urlparse(url_val)
+        return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    except Exception:
+        return False
 
 
 DEFAULT_IMAGE = "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=900&q=80"
@@ -106,21 +132,28 @@ def connect():
 
 
 def query_all(query, params=None):
-    with connect() as conn:
+    conn = connect()
+    try:
         with conn.cursor() as cur:
             cur.execute(query, params or ())
             return cur.fetchall()
+    finally:
+        conn.close()
 
 
 def query_one(query, params=None):
-    with connect() as conn:
+    conn = connect()
+    try:
         with conn.cursor() as cur:
             cur.execute(query, params or ())
             return cur.fetchone()
+    finally:
+        conn.close()
 
 
 def execute(query, params=None, fetchone=False, fetchall=False):
-    with connect() as conn:
+    conn = connect()
+    try:
         with conn.cursor() as cur:
             cur.execute(query, params or ())
             result = None
@@ -130,10 +163,12 @@ def execute(query, params=None, fetchone=False, fetchall=False):
                 result = cur.fetchall()
             conn.commit()
             return result
+    finally:
+        conn.close()
 
 
 def generate_imei():
-    return str(random.randint(100000000000000, 999999999999999))
+    return str(100000000000000 + secrets.randbelow(900000000000000))
 
 
 def format_currency(amount):
@@ -152,6 +187,11 @@ def normalize_product(product):
 
 def upload_product_image(file_storage):
     if not file_storage or not file_storage.filename:
+        return None, None
+
+    ext = os.path.splitext(file_storage.filename)[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTS:
+        flash("Invalid image extension. Allowed: jpg, jpeg, png, webp.", "danger")
         return None, None
 
     if cloudinary is None or not cloudinary.config().cloud_name:
@@ -306,26 +346,15 @@ def ensure_schema():
                 admin_username = os.environ.get("ADMIN_USERNAME", "admin")
                 admin_password = os.environ.get("ADMIN_PASSWORD")
                 if not admin_password:
-                    import secrets as _sec
-                    admin_password = _sec.token_urlsafe(16)
-                    print(
-                        "\n" + "=" * 60 + "\n"
-                        "  ADMIN_PASSWORD env var is not set.\n"
-                        f"  A one-time password has been generated:\n\n"
-                        f"      Username : {admin_username}\n"
-                        f"      Password : {admin_password}\n\n"
-                        "  Set ADMIN_PASSWORD in your environment to keep\n"
-                        "  a stable password across restarts.\n"
-                        + "=" * 60 + "\n",
-                        flush=True,
+                    logger.warning("ADMIN_PASSWORD not configured; skipping automatic admin user seeding.")
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO admins (username, password)
+                        VALUES (%s, %s)
+                        """,
+                        (admin_username, generate_password_hash(admin_password)),
                     )
-                cur.execute(
-                    """
-                    INSERT INTO admins (username, password)
-                    VALUES (%s, %s)
-                    """,
-                    (admin_username, generate_password_hash(admin_password)),
-                )
         conn.commit()
 
     seed_demo_products()
@@ -532,6 +561,10 @@ def register():
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
 
+        if not name or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(password) < 8:
+            flash("Enter a valid name, email address, and password (minimum 8 characters).", "danger")
+            return render_template("register.html")
+
         existing_user = query_one("SELECT id FROM users WHERE email = %s", (email,))
         if existing_user:
             flash("An account with that email already exists.", "danger")
@@ -546,6 +579,7 @@ def register():
             (name, email, generate_password_hash(password)),
             fetchone=True,
         )
+        session.clear()
         session["user_id"] = user["id"]
         session["user_email"] = user["email"]
         session["user_name"] = name
@@ -566,6 +600,7 @@ def login():
         user = query_one("SELECT * FROM users WHERE email = %s", (email,))
 
         if user and check_password_hash(user["password"], password):
+            session.clear()
             session["user_id"] = user["id"]
             session["user_email"] = user["email"]
             session["user_name"] = user.get("name") or email.split("@")[0]
@@ -584,10 +619,17 @@ def logout():
     return redirect(url_for("landing"))
 
 
-@app.route("/add_to_cart/<int:product_id>", methods=["GET", "POST"])
+@app.route("/add_to_cart/<int:product_id>", methods=["POST"])
 @login_required
 def add_to_cart(product_id):
-    quantity = int(request.form.get("quantity", 1))
+    try:
+        quantity = int(request.form.get("quantity", 1))
+    except (TypeError, ValueError):
+        flash("Invalid quantity.", "danger")
+        return redirect(url_for("product", product_id=product_id))
+    if quantity < 1:
+        flash("Quantity must be at least 1.", "danger")
+        return redirect(url_for("product", product_id=product_id))
     product = query_one("SELECT id, stock FROM products WHERE id = %s", (product_id,))
     if not product:
         flash("Product not found.", "danger")
@@ -605,7 +647,7 @@ def add_to_cart(product_id):
 
     if desired_quantity > product["stock"]:
         flash("Requested quantity exceeds available stock.", "warning")
-        return redirect(url_for("cart" if existing else "product", product_id=product_id))
+        return redirect(url_for("cart") if existing else url_for("product", product_id=product_id))
 
     if existing:
         execute(
@@ -632,7 +674,14 @@ def cart():
 @app.route("/update_cart/<int:product_id>", methods=["POST"])
 @login_required
 def update_cart(product_id):
-    quantity = max(1, int(request.form.get("quantity", 1)))
+    try:
+        quantity = int(request.form.get("quantity", 1))
+    except (TypeError, ValueError):
+        flash("Invalid quantity.", "danger")
+        return redirect(url_for("cart"))
+    if quantity < 1:
+        flash("Quantity must be at least 1.", "danger")
+        return redirect(url_for("cart"))
     product = query_one("SELECT stock FROM products WHERE id = %s", (product_id,))
     if not product:
         flash("Product not found.", "danger")
@@ -650,7 +699,7 @@ def update_cart(product_id):
     return redirect(url_for("cart"))
 
 
-@app.route("/remove_cart/<int:product_id>")
+@app.route("/remove_cart/<int:product_id>", methods=["POST"])
 @login_required
 def remove_cart(product_id):
     execute(
@@ -670,8 +719,28 @@ def checkout():
         return redirect(url_for("store"))
 
     if request.method == "POST":
-        with connect() as conn:
+        conn = connect()
+        try:
             with conn.cursor() as cur:
+                locked_items = []
+                locked_total = 0.0
+                for item in items:
+                    qty = int(item["quantity"])
+                    if qty < 1:
+                        raise ValueError("Invalid cart quantity.")
+                    cur.execute(
+                        "SELECT id, brand, model, price, stock FROM products WHERE id = %s FOR UPDATE",
+                        (item["product_id"],),
+                    )
+                    prod = cur.fetchone()
+                    if not prod or prod["stock"] < qty:
+                        conn.rollback()
+                        flash(f"Insufficient stock for {item['brand']} {item['model']}.", "danger")
+                        return redirect(url_for("cart"))
+                    line_total = float(prod["price"]) * qty
+                    locked_total += line_total
+                    locked_items.append((prod, qty, line_total))
+
                 cur.execute(
                     """
                     INSERT INTO orders (user_id, user_email, total_price, imei)
@@ -681,14 +750,13 @@ def checkout():
                     (
                         session["user_id"],
                         session["user_email"],
-                        total,
+                        locked_total,
                         generate_imei(),
                     ),
                 )
                 order = cur.fetchone()
 
-                for item in items:
-                    line_total = float(item["price"]) * item["quantity"]
+                for prod, qty, line_total in locked_items:
                     cur.execute(
                         """
                         INSERT INTO order_items
@@ -697,20 +765,22 @@ def checkout():
                         """,
                         (
                             order["id"],
-                            item["product_id"],
-                            f'{item["brand"]} {item["model"]}',
-                            item["price"],
-                            item["quantity"],
+                            prod["id"],
+                            f'{prod["brand"]} {prod["model"]}',
+                            prod["price"],
+                            qty,
                             line_total,
                         ),
                     )
                     cur.execute(
-                        "UPDATE products SET stock = stock - %s WHERE id = %s",
-                        (item["quantity"], item["product_id"]),
+                        "UPDATE products SET stock = stock - %s WHERE id = %s AND stock >= %s",
+                        (qty, prod["id"], qty),
                     )
 
                 cur.execute("DELETE FROM cart WHERE user_id = %s", (session["user_id"],))
             conn.commit()
+        finally:
+            conn.close()
 
         flash("Order placed successfully.", "success")
         return redirect(url_for("invoice", order_id=order["id"]))
@@ -790,6 +860,7 @@ def admin():
         admin_user = query_one("SELECT * FROM admins WHERE username = %s", (username,))
 
         if admin_user and check_password_hash(admin_user["password"], password):
+            session.clear()
             session["admin"] = admin_user["username"]
             flash("Admin login successful.", "success")
             return redirect(url_for("admin_dashboard"))
@@ -820,6 +891,9 @@ def admin_dashboard():
         stock = request.form.get("stock", "0").strip()
         description = request.form.get("description", "").strip()
         image_url = request.form.get("image_url", "").strip()
+        if not is_safe_http_url(image_url):
+            flash("Image URL must use http:// or https://.", "danger")
+            return redirect(url_for("admin_dashboard"))
         uploaded_image_url, public_id = upload_product_image(request.files.get("image"))
 
         final_image_url = uploaded_image_url or image_url or DEFAULT_IMAGE
@@ -894,6 +968,9 @@ def edit_product(product_id):
 
     if request.method == "POST":
         image_url = request.form.get("image_url", "").strip() or existing_product["image_url"]
+        if not is_safe_http_url(image_url):
+            flash("Image URL must use http:// or https://.", "danger")
+            return redirect(url_for("edit_product", product_id=product_id))
         uploaded_image_url, public_id = upload_product_image(request.files.get("image"))
         execute(
             """
@@ -932,7 +1009,7 @@ def edit_product(product_id):
     return render_template("product_form.html", product=existing_product)
 
 
-@app.route("/delete_product/<int:product_id>")
+@app.route("/delete_product/<int:product_id>", methods=["POST"])
 @admin_required
 def delete_product(product_id):
     linked_order = query_one(
@@ -951,10 +1028,11 @@ def delete_product(product_id):
 @app.route("/admin/order/<int:order_id>/status", methods=["POST"])
 @admin_required
 def update_order_status(order_id):
-    execute(
-        "UPDATE orders SET status = %s WHERE id = %s",
-        (request.form.get("status", "Completed"), order_id),
-    )
+    status = request.form.get("status", "Completed").strip()
+    if status not in ALLOWED_ORDER_STATUSES:
+        flash("Invalid order status.", "danger")
+        return redirect(url_for("admin_dashboard"))
+    execute("UPDATE orders SET status = %s WHERE id = %s", (status, order_id))
     flash("Order status updated.", "success")
     return redirect(url_for("admin_dashboard"))
 
@@ -962,10 +1040,11 @@ def update_order_status(order_id):
 @app.route("/admin/service/<int:request_id>/status", methods=["POST"])
 @admin_required
 def update_service_status(request_id):
-    execute(
-        "UPDATE service_requests SET status = %s WHERE id = %s",
-        (request.form.get("status", "Pending"), request_id),
-    )
+    status = request.form.get("status", "Pending").strip()
+    if status not in ALLOWED_SERVICE_STATUSES:
+        flash("Invalid service status.", "danger")
+        return redirect(url_for("admin_dashboard"))
+    execute("UPDATE service_requests SET status = %s WHERE id = %s", (status, request_id))
     flash("Service request updated.", "success")
     return redirect(url_for("admin_dashboard"))
 
@@ -979,29 +1058,38 @@ _schema_initialised = False
 
 
 @app.before_request
-def _lazy_ensure_schema():
+def _security_before_request():
     global _schema_initialised
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token", "")
+        expected = session.get("_csrf_token", "")
+        if not expected or not hmac.compare_digest(sent, expected):
+            abort(403)
     if not _schema_initialised:
         try:
             ensure_schema()
             _schema_initialised = True
         except Exception as exc:  # noqa: BLE001
-            # Log but don't crash — the route handler will surface a proper
-            # error when it tries to use the database.
-            import traceback
-            traceback.print_exc()
-            print(f"[WARN] Schema initialisation failed: {exc}", flush=True)
+            logger.warning("Schema initialisation failed: %s", exc)
+
+
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if _is_prod:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+    return response
 
 
 @app.errorhandler(Exception)
 def handle_exception(e):
-    # Pass through HTTP errors
     from werkzeug.exceptions import HTTPException
     if isinstance(e, HTTPException):
         return e
-    import traceback
-    tb = traceback.format_exc()
-    return f"<h1>Internal Server Error</h1><p>An unexpected error occurred:</p><pre>{tb}</pre>", 500
+    logger.exception("Unhandled application error")
+    return "<h1>Internal Server Error</h1><p>Something went wrong. Please try again later.</p>", 500
 
 
 if __name__ == "__main__":

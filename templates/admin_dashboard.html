@@ -18,6 +18,7 @@
 
 <section class="container section-block admin-grid">
     <form class="glass-card reveal admin-form" method="POST" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="section-heading compact">
             <span class="eyebrow">Inventory</span>
             <h2>Add product</h2>
@@ -58,6 +59,7 @@
                     <p>{{ order.units }} units · {{ order.order_date.strftime('%d %b %Y') }}</p>
                 </div>
                 <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <select name="status">
                         <option value="Completed" {% if order.status == 'Completed' %}selected{% endif %}>Completed</option>
                         <option value="Processing" {% if order.status == 'Processing' %}selected{% endif %}>Processing</option>
@@ -85,6 +87,7 @@
                     <p>{{ item.issue }}</p>
                 </div>
                 <form method="POST" action="{{ url_for('update_service_status', request_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <select name="status">
                         <option value="Pending" {% if item.status == 'Pending' %}selected{% endif %}>Pending</option>
                         <option value="In Progress" {% if item.status == 'In Progress' %}selected{% endif %}>In Progress</option>
@@ -134,7 +137,8 @@
                         <td>Rs {{ currency(product.price) }}</td>
                         <td class="button-row">
                             <a class="btn btn-outline-light btn-sm" href="{{ url_for('edit_product', product_id=product.id) }}">Edit</a>
-                            <a class="btn btn-danger btn-sm" data-confirm="Delete {{ product.brand }} {{ product.model }}?" href="{{ url_for('delete_product', product_id=product.id) }}">Delete</a>
+                            <form class="d-inline" method="POST" action="{{ url_for('delete_product', product_id=product.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger btn-sm" type="submit" data-confirm="Delete {{ product.brand }} {{ product.model }}?">Delete</button></form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         </td>
                     </tr>
                     {% endfor %}

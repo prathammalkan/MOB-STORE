@@ -17,6 +17,7 @@
                 </span>
             </div>
             <form class="purchase-panel" method="POST" action="{{ url_for('add_to_cart', product_id=product.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <label for="quantity">Quantity</label>
                 <input id="quantity" type="number" name="quantity" min="1" max="{{ product.stock or 1 }}" value="1">
                 <div class="button-row">

@@ -4,7 +4,7 @@
 <section class="container page-intro reveal">
     <span class="eyebrow">Storefront</span>
     <h1>Shop premium smartphones</h1>
-    <p>Everything here is connected to inventory, cart, checkout, and admin data.</p>
+    <p>Curated flagship smartphones with transparent INR pricing and warranty tracking.</p>
 </section>
 
 <section class="container section-block">
@@ -55,7 +55,8 @@
                     <strong>Rs {{ currency(product.price) }}</strong>
                     <div class="button-row">
                         <a class="btn btn-outline-light btn-sm" href="{{ url_for('product', product_id=product.id) }}">Details</a>
-                        <a class="btn btn-dark btn-sm" href="{{ url_for('add_to_cart', product_id=product.id) }}">Add to cart</a>
+                        <form class="d-inline" method="POST" action="{{ url_for('add_to_cart', product_id=product.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-dark btn-sm" type="submit">Add to cart</button></form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     </div>
                 </div>
             </div>

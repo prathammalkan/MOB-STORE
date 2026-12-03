@@ -1,6 +1,9 @@
 __pycache__/
 database.db
+*.sqlite*
+*history*
 venv/
 .env
-.env.local
+.env.*
+!.env.example
 .vercel

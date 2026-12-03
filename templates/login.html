@@ -7,6 +7,7 @@
         <h1>Login to continue</h1>
         <p>Access your cart, invoices, and service requests.</p>
         <form method="POST" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="email" name="email" placeholder="Email address" required>
             <input type="password" name="password" placeholder="Password" required>
             <button class="btn btn-dark" type="submit">Login</button>

@@ -10,6 +10,7 @@
 <section class="container section-block">
     <div class="service-layout">
         <form class="glass-card service-form reveal" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <h3>Submit service request</h3>
             <label for="imei">Device IMEI</label>
             <input id="imei" type="text" name="imei" placeholder="Enter your warranty IMEI" required>
