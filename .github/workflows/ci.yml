@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Guard against committed secrets or DB files
         run: |
           if git ls-files | grep -Pq '(^|/)(\.env($|\.(?!example$))|.*\.sqlite.*|.*\.db$|.*\.(pem|key)$)'; then
