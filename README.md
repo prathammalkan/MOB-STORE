@@ -1,8 +1,19 @@
 # MobStore
 
+[![CI](https://github.com/prathammalkan/MOB-STORE/actions/workflows/ci.yml/badge.svg)](https://github.com/prathammalkan/MOB-STORE/actions/workflows/ci.yml)
+[![Live Production](https://img.shields.io/badge/Live-Vercel-000000?style=flat-square&logo=vercel)](https://mob-store-seven.vercel.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
+[![Security Policy](https://img.shields.io/badge/Security-Policy-green.svg?style=flat-square)](./SECURITY.md)
+
 > A responsive electronics e-commerce storefront and IMEI-based warranty/service management platform built with Flask and PostgreSQL.
 
 **Live Production:** https://mob-store-seven.vercel.app
+
+## Architecture & Security Highlights
+
+- **Concurrency-Safe Checkout:** Atomic PostgreSQL `SELECT ... FOR UPDATE` inventory reservation locks prevent overselling under concurrent checkouts.
+- **Fail-Closed Auth & Session Security:** Requires `>= 32`-char `SECRET_KEY` and `ADMIN_PASSWORD` in production (`FLASK_ENV=production`), `HttpOnly` / `SameSite=Lax` / `Secure` cookies, and HMAC-verified CSRF tokens on state mutations.
+- **IMEI Warranty & Service Queue:** Strict state-machine status whitelists for customer IMEI service tickets and admin inventory/order analytics.
 
 ## Features
 
