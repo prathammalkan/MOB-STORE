@@ -48,9 +48,21 @@ cp .env.example .env
 ## Run & Verify
 
 ```bash
+pip install -r requirements-dev.txt
 python -m py_compile app.py
+python -m pytest -q tests   # 38 unit tests, no database required
 gunicorn app:app
 ```
+
+### Test coverage
+
+The suite stubs the database layer and exercises the security-critical behaviour through Flask's test client:
+
+- **CSRF:** every mutating request is rejected without a valid token (form field or `X-CSRF-Token` header).
+- **Auth:** login success and failure paths, session rotation on login (session-fixation defence), logout, login-required and admin-required gates, and customer sessions being denied admin access.
+- **Fail-closed config:** the app refuses to boot in production with a weak `SECRET_KEY`.
+- **Hardening:** security headers, `HttpOnly`/`SameSite` cookies, and error responses that never leak internals.
+- **Helpers:** URL allow-listing, IMEI generation, currency formatting, product normalisation.
 
 ## Security & License
 
