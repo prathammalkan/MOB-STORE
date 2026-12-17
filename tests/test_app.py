@@ -8,6 +8,8 @@ handling, fail-closed production config, and input helpers.
 import os
 import subprocess
 import sys
+from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -284,3 +286,61 @@ def test_unhandled_errors_do_not_leak_internals(client, monkeypatch):
 
 def test_unknown_route_returns_404(client):
     assert client.get("/definitely-not-a-page").status_code == 404
+
+
+def test_currency_preserves_paise():
+    assert mobstore.format_currency(Decimal("1234.50")) == "1,234.50"
+    assert mobstore.format_currency(Decimal("0.01")) == "0.01"
+    assert mobstore.format_currency(Decimal("1234.00")) == "1,234"
+
+
+@pytest.mark.parametrize("path", ["/cart", "/checkout"])
+def test_cart_pages_show_exact_fractional_total(client, monkeypatch, path):
+    with client.session_transaction() as sess:
+        sess["user_id"] = 42
+    row = {
+        "product_id": 1, "brand": "Acme", "model": "Pocket",
+        "price": Decimal("0.10"), "quantity": 3, "stock": 10,
+    }
+    monkeypatch.setattr(mobstore, "query_all", lambda *args: [row])
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert "Rs 0.30" in response.get_data(as_text=True)
+    assert isinstance(row["subtotal"], Decimal)
+    assert row["subtotal"] == Decimal("0.30")
+
+
+def test_checkout_saves_exact_totals_from_locked_prices(client, monkeypatch):
+    token = _csrf(client)
+    with client.session_transaction() as sess:
+        sess["user_id"] = 42
+        sess["user_email"] = "buyer@example.test"
+
+    first = {"id": 1, "brand": "Acme", "model": "Pocket", "price": Decimal("0.10"), "stock": 10}
+    second = {"id": 2, "brand": "Acme", "model": "Mini", "price": Decimal("0.20"), "stock": 10}
+    # Product 1's locked price differs from the earlier cart quote.
+    quoted = [
+        {**first, "product_id": 1, "quantity": 3, "price": Decimal("0.09")},
+        {**second, "product_id": 2, "quantity": 1},
+    ]
+    monkeypatch.setattr(mobstore, "query_all", lambda *args: quoted)
+    conn = MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [first, second, {"id": 123}]
+    monkeypatch.setattr(mobstore, "connect", lambda: conn)
+
+    response = client.post("/checkout", data={"csrf_token": token})
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/invoice/123")
+    conn.commit.assert_called_once_with()
+    conn.close.assert_called_once_with()
+    calls = [(" ".join(call.args[0].split()), call.args[1]) for call in cur.execute.call_args_list]
+    (order_total,) = [params[2] for sql, params in calls if sql.startswith("INSERT INTO orders ")]
+    line_totals = [params[5] for sql, params in calls if sql.startswith("INSERT INTO order_items ")]
+    assert isinstance(order_total, Decimal)
+    assert all(isinstance(total, Decimal) for total in line_totals)
+    assert line_totals == [Decimal("0.30"), Decimal("0.20")]
+    assert order_total == sum(line_totals) == Decimal("0.50")
