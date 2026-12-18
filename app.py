@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import secrets
+from decimal import Decimal
 from functools import wraps
 from urllib.parse import urlparse
 
@@ -172,7 +173,10 @@ def generate_imei():
 
 
 def format_currency(amount):
-    return f"{int(amount):,}"
+    decimal_amount = Decimal(str(amount))
+    if decimal_amount == decimal_amount.to_integral_value():
+        return f"{decimal_amount:,.0f}"
+    return f"{decimal_amount:,.2f}"
 
 
 def normalize_product(product):
@@ -402,10 +406,10 @@ def get_cart_summary(user_id):
     )
 
     items = []
-    total = 0
+    total = Decimal("0.00")
     for row in rows:
         row["image_url"] = row.get("image_url") or DEFAULT_IMAGE
-        subtotal = float(row["price"]) * row["quantity"]
+        subtotal = row["price"] * row["quantity"]
         total += subtotal
         row["subtotal"] = subtotal
         items.append(row)
@@ -723,7 +727,7 @@ def checkout():
         try:
             with conn.cursor() as cur:
                 locked_items = []
-                locked_total = 0.0
+                locked_total = Decimal("0.00")
                 for item in items:
                     qty = int(item["quantity"])
                     if qty < 1:
@@ -737,7 +741,7 @@ def checkout():
                         conn.rollback()
                         flash(f"Insufficient stock for {item['brand']} {item['model']}.", "danger")
                         return redirect(url_for("cart"))
-                    line_total = float(prod["price"]) * qty
+                    line_total = prod["price"] * qty
                     locked_total += line_total
                     locked_items.append((prod, qty, line_total))
 
