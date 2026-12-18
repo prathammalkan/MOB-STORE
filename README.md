@@ -1,11 +1,11 @@
-# MobStore — Electronics Retail & IMEI Warranty Portal
+# MobStore — Electronics Storefront with IMEI Service Requests
 
 [![CI](https://github.com/prathammalkan/MOB-STORE/actions/workflows/ci.yml/badge.svg)](https://github.com/prathammalkan/MOB-STORE/actions/workflows/ci.yml)
 [![Live Production](https://img.shields.io/badge/Live-Vercel-000000?style=flat-square&logo=vercel)](https://mob-store-seven.vercel.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 [![Security Policy](https://img.shields.io/badge/Security-Policy-green.svg?style=flat-square)](./SECURITY.md)
 
-> A full-stack electronics e-commerce storefront and IMEI-based warranty/service ticket portal built with Flask and PostgreSQL (`38` pytest security & handler unit tests).
+> A Flask and PostgreSQL electronics storefront with cart, transactional checkout, order invoices, an admin dashboard and IMEI-linked service requests, covered by 38 pytest tests.
 
 **Live Production:** https://mob-store-seven.vercel.app
 
